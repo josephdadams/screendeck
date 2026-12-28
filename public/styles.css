@@ -91,6 +91,7 @@ body {
     cursor: pointer;
     overflow: hidden;
     box-sizing: border-box;
+    filter: brightness(var(--key-brightness, 1));
 }
 
 .key:hover {

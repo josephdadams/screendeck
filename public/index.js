@@ -911,8 +911,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
     // Brightness
     function adjustBrightness(brightness) {
-        const keypad = document.getElementById('keypad')
-        keypad.style.opacity = brightness / 100
+        // Dim the keys only. Opacity on the keypad would also fade its background,
+        // overriding the user's Background Opacity setting (#89).
+        document
+            .getElementById('keypad')
+            .style.setProperty('--key-brightness', brightness / 100)
     }
 
     // Bitmap Rendering: Accepts base64-encoded raw RGB bitmap
