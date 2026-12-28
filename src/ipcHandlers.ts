@@ -18,8 +18,11 @@ import {
     resizeWindowForDevice,
     applyResizeConstraints,
     COLLAPSED_HEIGHT,
+    applyAlwaysOnTop,
+    getDeviceSettings,
 } from './device' // Import the device ID creation function
 import { store } from './store'
+import { defaultDeviceConfig } from './defaults'
 
 // Applies a partial (or full) device config: saves it to the store, updates
 // the live BrowserWindow, resizes it if needed, and notifies the renderer.
@@ -55,13 +58,16 @@ function applyDeviceConfig(deviceId: string, config: Record<string, any>) {
     const win = global.deviceWindows.get(deviceId)
     if (win) {
         if (config.alwaysOnTop !== undefined) {
-            win.setAlwaysOnTop(Boolean(config.alwaysOnTop))
+            applyAlwaysOnTop(win, Boolean(config.alwaysOnTop))
         }
         if (config.movable !== undefined) {
             win.setMovable(Boolean(config.movable))
         }
         if (config.resizable !== undefined) {
-            const isResizable = Boolean(config.resizable)
+            // A collapsed window is never resizable; expanding it restores this
+            const isResizable =
+                Boolean(config.resizable) &&
+                !store.get(`device.${deviceId}.collapsed`, false)
             win.setResizable(isResizable)
             if (isResizable) {
                 const columnCount = store.get(
@@ -71,6 +77,7 @@ function applyDeviceConfig(deviceId: string, config: Record<string, any>) {
                 const rowCount = store.get(`device.${deviceId}.rowCount`, 4)
                 applyResizeConstraints(win, columnCount, rowCount)
             }
+            win.webContents.send('resizable', Boolean(config.resizable))
         }
         if (config.disablePress !== undefined) {
             win.webContents.send('disablePress', Boolean(config.disablePress))
@@ -198,45 +205,9 @@ function applyDeviceConfig(deviceId: string, config: Record<string, any>) {
 
 export function initializeIpcHandlers() {
     ipcMain.handle('getDeviceConfig', (_event, deviceId) => {
-        const name = store.get(`device.${deviceId}.name`, 'ScreenDeck')
-        const columnCount = store.get(`device.${deviceId}.columnCount`, 8)
-        const rowCount = store.get(`device.${deviceId}.rowCount`, 4)
-        const bitmapSize = store.get(`device.${deviceId}.bitmapSize`, 72)
-        const alwaysOnTop = store.get(`device.${deviceId}.alwaysOnTop`, false)
-        const movable = store.get(`device.${deviceId}.movable`, true)
-        const resizable = store.get(`device.${deviceId}.resizable`, false)
-        const disablePress = store.get(`device.${deviceId}.disablePress`, false)
-        const dimOnLeave = store.get(`device.${deviceId}.dimOnLeave`, false)
-        const autoHide = store.get(`device.${deviceId}.autoHide`, false)
-        const edgeReveal = store.get(`device.${deviceId}.edgeReveal`, false)
-        const hideEmptyKeys = store.get(
-            `device.${deviceId}.hideEmptyKeys`,
-            false
-        )
-        const backgroundColor = store.get(
-            `device.${deviceId}.backgroundColor`,
-            '#000000'
-        )
-        const backgroundOpacity = store.get(
-            `device.${deviceId}.backgroundOpacity`,
-            0.5
-        )
-
         return {
-            name,
-            columnCount,
-            rowCount,
-            bitmapSize,
-            alwaysOnTop,
-            movable,
-            resizable,
-            disablePress,
-            dimOnLeave,
-            autoHide,
-            edgeReveal,
-            hideEmptyKeys,
-            backgroundColor,
-            backgroundOpacity,
+            name: store.get(`device.${deviceId}.name`, 'ScreenDeck'),
+            ...getDeviceSettings(deviceId),
         }
     })
 
@@ -554,22 +525,7 @@ export function initializeIpcHandlers() {
             deviceId: id,
             name: store.get(`device.${id}.name`, 'ScreenDeck'),
             toggleHotkey: store.get(`device.${id}.toggleHotkey`, null),
-            columnCount: store.get(`device.${id}.columnCount`, 8),
-            rowCount: store.get(`device.${id}.rowCount`, 4),
-            bitmapSize: store.get(`device.${id}.bitmapSize`, 72),
-            alwaysOnTop: store.get(`device.${id}.alwaysOnTop`, false),
-            movable: store.get(`device.${id}.movable`, true),
-            resizable: store.get(`device.${id}.resizable`, false),
-            disablePress: store.get(`device.${id}.disablePress`, false),
-            dimOnLeave: store.get(`device.${id}.dimOnLeave`, false),
-            autoHide: store.get(`device.${id}.autoHide`, false),
-            edgeReveal: store.get(`device.${id}.edgeReveal`, false),
-            hideEmptyKeys: store.get(`device.${id}.hideEmptyKeys`, false),
-            backgroundColor: store.get(
-                `device.${id}.backgroundColor`,
-                '#000000'
-            ),
-            backgroundOpacity: store.get(`device.${id}.backgroundOpacity`, 0.5),
+            ...getDeviceSettings(id),
         }))
     })
 
@@ -578,19 +534,7 @@ export function initializeIpcHandlers() {
     })
 
     ipcMain.handle('resetDeviceToDefaults', (_event, deviceId) => {
-        // Mirrors the defaults set in device.ts's createNewDevice()
-        const defaultConfig = {
-            columnCount: 8,
-            rowCount: 4,
-            bitmapSize: 72,
-            alwaysOnTop: true,
-            movable: true,
-            resizable: false,
-            disablePress: false,
-            dimOnLeave: false,
-            backgroundColor: '#000000',
-            backgroundOpacity: 0.5,
-        }
+        const defaultConfig = { ...defaultDeviceConfig }
 
         applyDeviceConfig(deviceId, defaultConfig)
 
@@ -619,6 +563,7 @@ export function initializeIpcHandlers() {
         if (collapsed) {
             if (resizable) {
                 win.setAspectRatio(0)
+                win.setMinimumSize(0, 0) // else it can't shrink to the strip
             }
             win.setResizable(false)
             win.setBounds({ x, y, width, height: COLLAPSED_HEIGHT })

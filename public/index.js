@@ -741,6 +741,10 @@ window.addEventListener('DOMContentLoaded', () => {
         }
     })
 
+    window.electronAPI.onResizable((_, resizable) => {
+        globalResizable = resizable
+    })
+
     window.electronAPI.onAutoHide((_, autoHide) => {
         globalAutoHideOnLeave = autoHide
     })

@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('windowHover', (event, data) => callback(event, data))
     },
 
+    onResizable: (callback: any) => {
+        ipcRenderer.on('resizable', (event, data) => callback(event, data))
+    },
+
     onAutoHide: (callback: any) => {
         ipcRenderer.on('autoHide', (event, data) => callback(event, data))
     },

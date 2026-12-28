@@ -152,7 +152,7 @@ window.addEventListener('DOMContentLoaded', () => {
             backgroundOpacityInput.min = 0
             backgroundOpacityInput.max = 1
             backgroundOpacityInput.step = 0.01
-            backgroundOpacityInput.value = device.backgroundOpacity || 0.5
+            backgroundOpacityInput.value = device.backgroundOpacity
 
             const backgroundColorLabel = document.createElement('label')
             backgroundColorLabel.textContent = 'Background Color: '
