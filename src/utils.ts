@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import ShortUniqueId from 'short-uuid'
 import path from 'path'
 import { createNewDevice, createDeviceWindows, showWindows } from './device' // Function to create a new device
-import { resizeWindowForDevice } from './device'
+import { resizeWindowForDevice, getDeviceSettings } from './device'
 import { CompanionSatelliteClient, MINIMUM_PROTOCOL_VERSION } from './client' // Your new client class
 import { updateTrayMenu } from './tray'
 import { ProfilesStore, Profile } from './types' // Import your types
@@ -148,7 +148,14 @@ export function createSatellite() {
         // Send the draw event to the corresponding device window
         const win = global.deviceWindows.get(data.deviceId)
         if (win) {
-            resizeWindowForDevice(data.deviceId)
+            // A user-resizable window's size is set by dragging it, so only
+            // fit it to the drawn keys when empty keys are being hidden.
+            const { resizable, hideEmptyKeys } = getDeviceSettings(
+                data.deviceId
+            )
+            if (!resizable || hideEmptyKeys) {
+                resizeWindowForDevice(data.deviceId)
+            }
             win.webContents.send('draw', data)
         }
     })

@@ -3,7 +3,7 @@ import * as path from 'path'
 
 let settingsWindow: BrowserWindow | null = null
 
-import { showDeviceLabels } from './device' // Import the function to show/hide device labels
+import { applyAlwaysOnTop, showDeviceLabels } from './device'
 
 import { showDevTools } from './utils' // Import the utility to check if dev tools should be shown
 
@@ -30,6 +30,9 @@ export default function createSettingsWindow() {
             preload: path.join(__dirname, 'preload.js'),
         },
     })
+
+    // Same level as the decks, so they can't cover the Settings window
+    applyAlwaysOnTop(settingsWindow, true)
 
     settingsWindow.loadFile(path.join(__dirname, '../public/settings.html'))
 

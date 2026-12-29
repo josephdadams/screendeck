@@ -4,6 +4,30 @@ import ShortUniqueId from 'short-uuid'
 import { showDevTools } from './utils' // Import utility to check if dev tools should be shown
 import { updateTrayMenu } from './tray'
 import { store } from './store'
+import { defaultDeviceConfig, DeviceSettings } from './defaults'
+
+// Read a device's saved settings, filling in the default for any never saved
+export function getDeviceSettings(deviceId: string): DeviceSettings {
+    const saved = store.get(`device.${deviceId}`, {}) as Partial<DeviceSettings>
+    const settings: Record<string, unknown> = {}
+    for (const [key, defaultValue] of Object.entries(defaultDeviceConfig)) {
+        settings[key] = saved[key as keyof DeviceSettings] ?? defaultValue
+    }
+    return settings as DeviceSettings
+}
+
+// Electron's default always-on-top level ('floating') makes Windows insert the
+// window directly behind the taskbar, again on every activation. Windows drops
+// a window's topmost status when it is placed behind a non-topmost window, so
+// the deck can end up behind everything else whenever the taskbar isn't
+// topmost (#88). 'pop-up-menu' is the lowest level that skips that step.
+export function applyAlwaysOnTop(win: BrowserWindow, alwaysOnTop: boolean) {
+    if (process.platform === 'win32') {
+        win.setAlwaysOnTop(alwaysOnTop, 'pop-up-menu')
+    } else {
+        win.setAlwaysOnTop(alwaysOnTop)
+    }
+}
 
 export function createDeviceWindows() {
     const deviceIds = store.get('deviceIds') as string[] | undefined
@@ -18,25 +42,18 @@ export function createDeviceWindow(deviceId: string) {
     console.log(`Creating window for deviceId: ${deviceId}`)
 
     //get properties by deviceId
-    const columnCount = store.get(`device.${deviceId}.columnCount`, 8)
-    const rowCount = store.get(`device.${deviceId}.rowCount`, 4)
-    const bitmapSize = store.get(`device.${deviceId}.bitmapSize`, 72)
-    const alwaysOnTop = store.get(`device.${deviceId}.alwaysOnTop`, true)
-    const movable = store.get(`device.${deviceId}.movable`, false)
-    const resizable = store.get(`device.${deviceId}.resizable`, false)
+    const {
+        columnCount,
+        rowCount,
+        bitmapSize,
+        alwaysOnTop,
+        movable,
+        resizable,
+        disablePress,
+        backgroundColor,
+        backgroundOpacity,
+    } = getDeviceSettings(deviceId)
     const collapsed = store.get(`device.${deviceId}.collapsed`, false)
-    const disablePress = store.get(`device.${deviceId}.disablePress`, false)
-    const dimOnLeave = store.get(`device.${deviceId}.dimOnLeave`, false)
-    const autoHide = store.get(`device.${deviceId}.autoHide`, false)
-    const hideEmptyKeys = store.get(`device.${deviceId}.hideEmptyKeys`, false)
-    const backgroundColor = store.get(
-        `device.${deviceId}.backgroundColor`,
-        '#000000'
-    )
-    const backgroundOpacity = store.get(
-        `device.${deviceId}.backgroundOpacity`,
-        0.5
-    )
 
     const { width, height } = calculateWindowSize(
         columnCount,
@@ -81,6 +98,8 @@ export function createDeviceWindow(deviceId: string) {
     if (process.platform === 'darwin') {
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     }
+
+    applyAlwaysOnTop(win, alwaysOnTop)
 
     if (resizable && !collapsed) {
         applyResizeConstraints(win, columnCount, rowCount)
@@ -238,17 +257,7 @@ export function createNewDevice(): string {
     const newDeviceId = generateDeviceId()
 
     // Also store default per-device settings
-    store.set(`device.${newDeviceId}.columnCount`, 8) // Default 8x4 layout
-    store.set(`device.${newDeviceId}.rowCount`, 4) // Default 8x4 layout
-    store.set(`device.${newDeviceId}.bitmapSize`, 72) // Default bitmap size
-    store.set(`device.${newDeviceId}.alwaysOnTop`, true) // Default to true
-    store.set(`device.${newDeviceId}.movable`, true) // Default to true
-    store.set(`device.${newDeviceId}.resizable`, false) // Default to false
-    store.set(`device.${newDeviceId}.dimOnLeave`, false) // Default to false
-    store.set(`device.${newDeviceId}.edgeReveal`, false) // Default to false
-    store.set(`device.${newDeviceId}.disablePress`, false) // Default to false
-    store.set(`device.${newDeviceId}.backgroundColor`, '#000000') // Default black
-    store.set(`device.${newDeviceId}.backgroundOpacity`, 0.5) // Default semi-transparent
+    store.set(`device.${newDeviceId}`, { ...defaultDeviceConfig })
 
     console.log(`Generated new deviceId: ${newDeviceId}`)
 
@@ -312,6 +321,32 @@ export function applyResizeConstraints(
     win.setMaximumSize(maxWidth, maxHeight)
 }
 
+function setDeviceWindowSize(
+    win: BrowserWindow,
+    deviceId: string,
+    width: number,
+    height: number
+) {
+    // Resizing by hand and fitting the window to the used keys fight each
+    // other, so Hide Empty Keys wins over Resizable.
+    const { resizable, hideEmptyKeys } = getDeviceSettings(deviceId)
+    const canResize = resizable && !hideEmptyKeys
+
+    // This runs on every key draw, so only touch the window when needed
+    const bounds = win.getBounds()
+    if (bounds.width !== width || bounds.height !== height) {
+        // On Windows, BrowserWindow.setBounds() can behave unreliably on
+        // resizable: false windows, sometimes only applying one axis of the
+        // resize (see #33). Temporarily allow resizing around the call as a
+        // workaround.
+        win.setResizable(true)
+        win.setBounds({ ...bounds, width, height })
+    }
+    if (win.isResizable() !== canResize) {
+        win.setResizable(canResize)
+    }
+}
+
 //this is for the "hide empty keys" feature
 export function resizeWindowForDevice(deviceId: string) {
     const win = global.deviceWindows.get(deviceId)
@@ -320,31 +355,21 @@ export function resizeWindowForDevice(deviceId: string) {
         return
     }
 
-    const deviceConfig = store.get(`device.${deviceId}`) as any
-    const hideEmptyKeys = deviceConfig.hideEmptyKeys
-    const bitmapSize = deviceConfig.bitmapSize || 72
-    const columnCount = deviceConfig.columnCount || 8
+    // Leave a collapsed window alone; expanding it restores the full size
+    if (store.get(`device.${deviceId}.collapsed`, false)) return
+
+    const { hideEmptyKeys, bitmapSize, columnCount, rowCount } =
+        getDeviceSettings(deviceId)
 
     const keyMap = global.keyStates.get(deviceId)
     if (!hideEmptyKeys || !keyMap || keyMap.size === 0) {
         // Default grid size
         const { width, height } = calculateWindowSize(
             columnCount,
-            deviceConfig.rowCount || 4,
+            rowCount,
             bitmapSize
         )
-        // On Windows, BrowserWindow.setBounds() can behave unreliably on
-        // resizable: false windows, sometimes only applying one axis of the
-        // resize (see #33). Temporarily allow resizing around the call as a
-        // workaround.
-        win.setResizable(true)
-        win.setBounds({
-            width,
-            height,
-            x: win.getBounds().x,
-            y: win.getBounds().y,
-        })
-        win.setResizable(false)
+        setDeviceWindowSize(win, deviceId, width, height)
         return
     }
 
@@ -374,18 +399,7 @@ export function resizeWindowForDevice(deviceId: string) {
         `[Resize] ${deviceId}: ${visibleCols} cols x ${visibleRows} rows → ${width}x${height}`
     )
 
-    // On Windows, BrowserWindow.setBounds() can behave unreliably on
-    // resizable: false windows, sometimes only applying one axis of the
-    // resize (see #33). Temporarily allow resizing around the call as a
-    // workaround.
-    win.setResizable(true)
-    win.setBounds({
-        width,
-        height,
-        x: win.getBounds().x,
-        y: win.getBounds().y,
-    })
-    win.setResizable(false)
+    setDeviceWindowSize(win, deviceId, width, height)
 }
 
 // --- Edge-reveal support (#10) ---
