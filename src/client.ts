@@ -187,8 +187,6 @@ export class CompanionSatelliteClient
         super()
 
         this.debug = !!options.debug
-
-        this.initSocket()
     }
 
     private initSocket(): void {
@@ -202,11 +200,20 @@ export class CompanionSatelliteClient
             return
         }
 
+        // Sockets are torn down asynchronously, so a replaced socket can still
+        // fire events after its successor is connected. Every callback must
+        // ignore those, or they would corrupt the state of the current socket.
+        const isCurrent = () => this.socket === socket
+
         const socketOptions: ICompanionSatelliteClientOptions = {
             onError: (e) => {
+                if (!isCurrent()) return
+
                 this.emit('error', e)
             },
             onClose: () => {
+                if (!isCurrent()) return
+
                 if (this.debug) {
                     this.emit('log', 'Connection closed')
                 }
@@ -227,7 +234,7 @@ export class CompanionSatelliteClient
                     this._pingInterval = undefined
                 }
 
-                if (!this._retryConnectTimeout && this.socket === socket) {
+                if (!this._retryConnectTimeout) {
                     this._retryConnectTimeout = setTimeout(
                         () => {
                             this._retryConnectTimeout = undefined
@@ -240,8 +247,14 @@ export class CompanionSatelliteClient
                     )
                 }
             },
-            onData: (d) => this._handleReceivedData(d),
+            onData: (d) => {
+                if (!isCurrent()) return
+
+                this._handleReceivedData(d)
+            },
             onConnect: () => {
+                if (!isCurrent()) return
+
                 if (this.debug) {
                     this.emit('log', 'Connected')
                 }
@@ -258,12 +271,6 @@ export class CompanionSatelliteClient
                         () => this.sendPing(),
                         PING_INTERVAL
                     )
-                }
-
-                if (!this.socket) {
-                    // should never hit, but just in case
-                    this.disconnect()
-                    return
                 }
 
                 // 'connected' gets emitted once we receive 'Begin'
@@ -346,22 +353,24 @@ export class CompanionSatelliteClient
             delete this._pingInterval
         }
 
-        if (!this._connected) {
-            return
-        }
+        // Detach the socket first, so that its remaining events are ignored.
+        // This also abandons a connection attempt that is still in progress.
+        const socket = this.socket
+        this.socket = undefined
 
         try {
-            if (this.socket) {
-                this.socket.end()
-                this.socket.destroy()
-                this.socket = undefined
-            }
+            socket?.end()
+            socket?.destroy()
         } catch (e) {
             console.error('Error while disconnecting socket:', e)
-            this.socket = undefined
         }
 
+        // The close event of a detached socket is ignored, so reset here
+        this._registeredDevices.clear()
+        this._pendingDevices.clear()
         this._connected = false
+        this._companionUnsupported = false
+        this.receiveBuffer = ''
     }
 
     private _handleReceivedData(data: string): void {
