@@ -27,6 +27,11 @@ ScreenDeck is a virtual on-screen stream deck for Bitfocus Companion, built with
 - Right-click any key to toggle **encoder mode**
 - Drag left/right to send rotate commands (`rotateLeft`/`rotateRight`)
 
+✅ **Send on Release**:
+
+- Right-click any key and choose **Set to Send on Release Mode** to only send the press when you let go on the key. Move off the key before letting go to cancel it.
+- The press and release are sent together, so hold and duration actions won't run from these keys. Choose **Set to Button Mode (Normal)** to go back.
+
 ✅ **Companion Integration**:
 
 - Connect to Companion over TCP (IP/Port configurable in settings)

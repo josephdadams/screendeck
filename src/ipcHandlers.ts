@@ -313,6 +313,10 @@ export function initializeIpcHandlers() {
                 `device.${deviceId}.key.${keyIndex}.verticalEncoder`,
                 false
             ),
+            sendOnRelease: store.get(
+                `device.${deviceId}.key.${keyIndex}.sendOnRelease`,
+                false
+            ),
         }
     })
 
@@ -336,6 +340,10 @@ export function initializeIpcHandlers() {
                     `device.${deviceId}.key.${keyIndex}.verticalEncoder`,
                     false
                 ),
+                sendOnRelease: store.get(
+                    `device.${deviceId}.key.${keyIndex}.sendOnRelease`,
+                    false
+                ),
             }
             const merged = { ...existing, ...config }
             store.set(`device.${deviceId}.key.${keyIndex}.isEncoder`, merged.isEncoder)
@@ -344,6 +352,10 @@ export function initializeIpcHandlers() {
             store.set(
                 `device.${deviceId}.key.${keyIndex}.verticalEncoder`,
                 merged.verticalEncoder
+            )
+            store.set(
+                `device.${deviceId}.key.${keyIndex}.sendOnRelease`,
+                merged.sendOnRelease
             )
         }
     )

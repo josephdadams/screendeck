@@ -98,6 +98,12 @@ body {
     background-color: #555;
 }
 
+/* Send on Release key held down, nothing sent to Companion yet */
+.key.pending {
+    outline: 2px solid #ffa500;
+    outline-offset: -2px;
+}
+
 .key.encoder {
     outline: 2px dashed #ffa500;
     border-radius: 50%;
@@ -397,6 +403,9 @@ input[type='color'] {
     pointer-events: auto;
     user-select: none;
     min-width: 140px; /* Optional: consistent width */
+    box-sizing: border-box;
+    max-height: calc(100vh - 20px); /* Scroll when the deck is short */
+    overflow-y: auto;
     transition: opacity 0.1s ease;
 }
 

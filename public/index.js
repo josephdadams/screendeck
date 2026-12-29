@@ -248,8 +248,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
     let activeContextMenu = null
 
+    // Drops the send-on-release press in progress, if any, without sending it.
+    let cancelPendingPress = null
+
     function showContextMenu(e, keyIndex) {
         e.preventDefault()
+        cancelPendingPress?.()
 
         // Remove existing menu if one is already open
         if (activeContextMenu) {
@@ -266,6 +270,7 @@ window.addEventListener('DOMContentLoaded', () => {
     <div class="menu-item" data-action="set-step-size">Set Step Size...</div>
     <div class="menu-item" data-action="toggle-encoder-axis">Toggle Vertical/Horizontal Drag</div>
     <div class="menu-item" data-action="button">Set to Button Mode (Normal)</div>
+    <div class="menu-item" data-action="button-send-on-release">Set to Send on Release Mode</div>
     <div class="menu-item" data-action="button-sticky">Set to Sticky Button Mode</div>
     <div class="menu-item" data-action="clear-sticky">Clear Sticky Mode</div>
     <div class="menu-item" data-action="hotkey">Assign Hotkey...</div>
@@ -317,7 +322,19 @@ window.addEventListener('DOMContentLoaded', () => {
                     .updateKeyConfig({
                         deviceId,
                         keyIndex,
-                        config: { isEncoder: false },
+                        config: { isEncoder: false, sendOnRelease: false },
+                    })
+                    .then(() => refreshKey(deviceId, keyIndex))
+            } else if (action === 'button-send-on-release') {
+                window.electronAPI
+                    .updateKeyConfig({
+                        deviceId,
+                        keyIndex,
+                        config: {
+                            isEncoder: false,
+                            isSticky: false,
+                            sendOnRelease: true,
+                        },
                     })
                     .then(() => refreshKey(deviceId, keyIndex))
             } else if (action === 'button-sticky') {
@@ -325,7 +342,11 @@ window.addEventListener('DOMContentLoaded', () => {
                     .updateKeyConfig({
                         deviceId,
                         keyIndex,
-                        config: { isEncoder: false, isSticky: true },
+                        config: {
+                            isEncoder: false,
+                            isSticky: true,
+                            sendOnRelease: false,
+                        },
                     })
                     .then(() => refreshKey(deviceId, keyIndex))
             } else if (action === 'set-step-size') {
@@ -470,6 +491,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
     function bindKeyEvents(key, i, keyConfig) {
         const isEncoder = keyConfig.isEncoder
+        // Encoder keys already wait for the release, so encoder mode wins.
+        const sendOnRelease = !isEncoder && keyConfig.sendOnRelease
         const stepSize = keyConfig.stepSize || 10
         // When enabled, dragging up/down rotates the encoder instead of
         // left/right (#46). Dragging up increases (rotateRight), dragging
@@ -551,12 +574,68 @@ window.addEventListener('DOMContentLoaded', () => {
             return { onMove, onEnd }
         }
 
+        // Companion has no way to cancel a press once it has been sent, so a
+        // send-on-release key holds everything back until the pointer is
+        // released: over the key sends the press and release together, anywhere
+        // else sends nothing (#90).
+        const startPendingPress = () => {
+            cancelPendingPress?.()
+
+            const isOverKey = (x, y) =>
+                document.elementFromPoint(x, y)?.closest('.key') === key
+            const controller = new AbortController()
+
+            const cancel = () => {
+                controller.abort()
+                key.classList.remove('pending')
+                cancelPendingPress = null
+            }
+
+            const onMove = (x, y) => {
+                key.classList.toggle('pending', isOverKey(x, y))
+            }
+
+            const onEnd = (x, y) => {
+                const send = isOverKey(x, y)
+                cancel()
+                if (send) {
+                    sendKeyPress(i, 'down')
+                    sendKeyPress(i, 'up')
+                }
+            }
+
+            key.classList.add('pending')
+            cancelPendingPress = cancel
+            window.addEventListener('blur', cancel, {
+                signal: controller.signal,
+            })
+
+            return { onMove, onEnd, cancel, signal: controller.signal }
+        }
+
         key.addEventListener('mousedown', (e) => {
             if (e.button === 2) {
                 return
             }
 
-            if (isEncoder) {
+            if (sendOnRelease) {
+                const { onMove, onEnd, signal } = startPendingPress()
+
+                window.addEventListener(
+                    'mousemove',
+                    (moveEvent) => onMove(moveEvent.clientX, moveEvent.clientY),
+                    { signal }
+                )
+                window.addEventListener(
+                    'mouseup',
+                    (upEvent) => {
+                        if (upEvent.button === e.button) {
+                            onEnd(upEvent.clientX, upEvent.clientY)
+                        }
+                    },
+                    { signal }
+                )
+            } else if (isEncoder) {
                 e.preventDefault()
 
                 const interaction = startEncoderInteraction(
@@ -590,8 +669,11 @@ window.addEventListener('DOMContentLoaded', () => {
         })
 
         key.addEventListener('mouseup', () => {
-            activeKeys.delete(i)
-            sendKeyPress(i, 'up')
+            // Only release what was pressed: this also fires when a press that
+            // started on another key, or a right-click, ends here.
+            if (activeKeys.delete(i)) {
+                sendKeyPress(i, 'up')
+            }
         })
 
         // Touch support (#44, #50, #45): touchstart/touchmove/touchend mirror
@@ -612,7 +694,35 @@ window.addEventListener('DOMContentLoaded', () => {
                     return
                 }
 
-                if (isEncoder) {
+                if (sendOnRelease) {
+                    // Follow the finger that landed on this key; others may
+                    // already be down elsewhere on the deck.
+                    const { identifier } = e.changedTouches[0]
+                    const { onMove, onEnd, cancel, signal } =
+                        startPendingPress()
+                    const findTouch = (touchEvent) =>
+                        [...touchEvent.changedTouches].find(
+                            (t) => t.identifier === identifier
+                        )
+
+                    window.addEventListener(
+                        'touchmove',
+                        (moveEvent) => {
+                            const t = findTouch(moveEvent)
+                            if (t) onMove(t.clientX, t.clientY)
+                        },
+                        { signal }
+                    )
+                    window.addEventListener(
+                        'touchend',
+                        (endEvent) => {
+                            const t = findTouch(endEvent)
+                            if (t) onEnd(t.clientX, t.clientY)
+                        },
+                        { signal }
+                    )
+                    window.addEventListener('touchcancel', cancel, { signal })
+                } else if (isEncoder) {
                     const interaction = startEncoderInteraction(
                         getAxisValue(touch.clientX, touch.clientY)
                     )
@@ -652,7 +762,9 @@ window.addEventListener('DOMContentLoaded', () => {
         key.addEventListener(
             'touchend',
             (e) => {
-                if (!isEncoder) {
+                if (sendOnRelease) {
+                    e.preventDefault()
+                } else if (!isEncoder) {
                     e.preventDefault()
                     activeKeys.delete(i)
                     sendKeyPress(i, 'up')
